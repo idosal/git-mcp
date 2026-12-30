@@ -108,5 +108,8 @@
     "vitest": "^1.6.1",
     "workers-mcp": "0.1.0-3",
     "wrangler": "^4.14.1"
+  },
+  "optionalDependencies": {
+    "longmemory": "2.1.6"
   }
 }
