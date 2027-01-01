@@ -21,13 +21,15 @@ function parseRobotsTxt(content: string): RobotsRule[] {
   const lines = content.split("\n");
   const rules: RobotsRule[] = [];
 
-  let currentRule: RobotsRule | null = null;
+  // A group may name several user agents, all of them share its rules
+  let group: RobotsRule[] = [];
+  let groupHasRules = false;
 
   for (const line of lines) {
-    const trimmedLine = line.trim();
+    // Drop comments, they may also follow a rule
+    const trimmedLine = line.split("#")[0].trim();
 
-    // Skip comments and empty lines
-    if (!trimmedLine || trimmedLine.startsWith("#")) {
+    if (!trimmedLine) {
       continue;
     }
 
@@ -35,39 +37,67 @@ function parseRobotsTxt(content: string): RobotsRule[] {
     const [directive, ...valueParts] = trimmedLine.split(":");
     const value = valueParts.join(":").trim();
 
-    if (!directive || !value) {
-      continue;
-    }
-
     const directiveLower = directive.trim().toLowerCase();
 
-    // Start a new rule when encountering a User-agent directive
-    if (directiveLower === "user-agent") {
-      if (currentRule && currentRule.userAgent) {
-        rules.push(currentRule);
+    if (directiveLower === "user-agent" && value) {
+      // A User-agent line after the rules starts a new group
+      if (groupHasRules) {
+        group = [];
+        groupHasRules = false;
       }
-      currentRule = { userAgent: value, disallow: [], allow: [] };
+      const rule = { userAgent: value, disallow: [], allow: [] };
+      group.push(rule);
+      rules.push(rule);
+    } else if (directiveLower === "disallow" || directiveLower === "allow") {
+      groupHasRules = true;
+      // An empty value, as in "Disallow:", matches nothing
+      if (value) {
+        group.forEach((rule) => rule[directiveLower].push(value));
+      }
     }
-    // Add disallow paths
-    else if (directiveLower === "disallow" && currentRule) {
-      currentRule.disallow.push(value);
-    }
-    // Add allow paths
-    else if (directiveLower === "allow" && currentRule) {
-      currentRule.allow.push(value);
-    }
-  }
-
-  // Add the last rule if exists
-  if (currentRule && currentRule.userAgent) {
-    rules.push(currentRule);
   }
 
   return rules;
 }
 
 /**
- * Check if a path is allowed according to robots.txt rules
+ * Check if a rule matches a path: "*" stands for any characters and a final
+ * "$" for the end of the path
+ * @param pattern - The path of an Allow or Disallow rule
+ * @param path - The path to check
+ * @returns boolean indicating if the rule applies to the path
+ */
+function matchesRule(pattern: string, path: string): boolean {
+  const anchored = pattern.endsWith("$");
+  const [first, ...rest] = (anchored ? pattern.slice(0, -1) : pattern).split(
+    "*",
+  );
+
+  if (!path.startsWith(first)) {
+    return false;
+  }
+
+  let position = first.length;
+  const last = rest.pop();
+  for (const part of rest) {
+    const index = path.indexOf(part, position);
+    if (index === -1) {
+      return false;
+    }
+    position = index + part.length;
+  }
+
+  if (last === undefined) {
+    return !anchored || path.length === position;
+  }
+  return anchored
+    ? path.endsWith(last) && path.length - last.length >= position
+    : path.includes(last, position);
+}
+
+/**
+ * Check if a path is allowed according to robots.txt rules. The longest
+ * matching rule wins, and Allow wins a tie (RFC 9309, section 2.2.2)
  * @param rules - The parsed robots.txt rules
  * @param path - The path to check
  * @returns boolean indicating if access is allowed
@@ -80,38 +110,25 @@ function isPathAllowed(rules: RobotsRule[], path: string): boolean {
 
   // First find the applicable rule set (for * or for our user agent)
   // We'll use * since we don't specify a specific user agent
-  let applicableRules = rules.find((rule) => rule.userAgent === "*");
+  let applicableRules = rules.filter((rule) => rule.userAgent === "*");
 
   // If no wildcard rules, check if any rules apply at all
-  if (!applicableRules && rules.length > 0) {
-    applicableRules = rules[0]; // Use the first rule as default
+  if (applicableRules.length === 0) {
+    applicableRules = rules.slice(0, 1); // Use the first rule as default
   }
 
-  // If no applicable rules or empty rules, allow access
-  if (
-    !applicableRules ||
-    (applicableRules.disallow.length === 0 &&
-      applicableRules.allow.length === 0)
-  ) {
-    return true;
-  }
+  const longestMatch = (patterns: string[]) =>
+    Math.max(
+      -1,
+      ...patterns
+        .filter((pattern) => matchesRule(pattern, path))
+        .map((pattern) => pattern.length),
+    );
 
-  // Check specific allow rules (these take precedence over disallow)
-  for (const allowPath of applicableRules.allow) {
-    if (path.startsWith(allowPath)) {
-      return true;
-    }
-  }
-
-  // Check disallow rules
-  for (const disallowPath of applicableRules.disallow) {
-    if (disallowPath === "/" || path.startsWith(disallowPath)) {
-      return false;
-    }
-  }
-
-  // Default to allow if no disallow rules match
-  return true;
+  return (
+    longestMatch(applicableRules.flatMap((rule) => rule.allow)) >=
+    longestMatch(applicableRules.flatMap((rule) => rule.disallow))
+  );
 }
 
 /**
@@ -176,8 +193,8 @@ export async function fetchFileWithRobotsTxtCheck(
 ): Promise<{ content: string | null; blockedByRobots: boolean }> {
   try {
     const urlObj = new URL(url);
-    // Create path from URL path + filename
-    const path = urlObj.pathname;
+    // Create path from URL path + filename, rules may also name the query
+    const path = urlObj.pathname + urlObj.search;
 
     // Check robots.txt before attempting to fetch
     const isAllowed = await checkRobotsTxt(urlObj.hostname, path, env);
