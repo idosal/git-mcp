@@ -2,6 +2,7 @@ import type { RepoData } from "../../shared/repoData.js";
 import {
   constructGithubUrl,
   fetchFileFromGitHub,
+  fetchReadme,
   getRepoBranch,
   searchGitHubRepo,
 } from "../utils/github.js";
@@ -206,7 +207,7 @@ export async function fetchDocumentation({
     // Fallback to README if llms.txt not found in any location (GitHub or R2)
     if (!content) {
       console.log(
-        `llms.txt not found, trying README.* at root`,
+        `llms.txt not found, trying the repository README`,
         owner,
         repo,
         docsBranch,
@@ -216,15 +217,7 @@ export async function fetchDocumentation({
         docsBranch = await getRepoBranch(owner, repo, env);
       }
 
-      // Search for README.* files in the root directory
-      const readmeResult = await searchGitHubRepo(
-        owner,
-        repo,
-        "README+path:/", // Search for files like README.* in root
-        docsBranch, // Use the determined branch
-        env,
-        ctx,
-      );
+      const readmeResult = await fetchReadme(owner, repo, docsBranch, env);
 
       if (readmeResult) {
         content = readmeResult.content;
@@ -238,9 +231,9 @@ export async function fetchDocumentation({
           docsBranch,
           readmeResult.path,
         ); // Use the full path found
-        console.log(`Found README file via search: ${fileUsed}`);
+        console.log(`Found README file: ${fileUsed}`);
       } else {
-        console.log(`No README file found at root for ${owner}/${repo}`);
+        console.log(`No README file found for ${owner}/${repo}`);
       }
     }
 
