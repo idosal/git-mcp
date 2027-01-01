@@ -714,6 +714,26 @@ export async function searchRepositoryCode({
   }
 }
 
+/**
+ * Tell an HTML document from other text by how it starts.
+ * Markdown and source files often have "<body>" in a code sample, and the
+ * HTML converter would destroy them.
+ */
+function isHtmlDocument(content: string): boolean {
+  let start = content.trimStart();
+  while (start.startsWith("<!--")) {
+    const end = start.indexOf("-->");
+    if (end === -1) {
+      return false;
+    }
+    start = start.slice(end + 3).trimStart();
+  }
+  return (
+    /^<!doctype\s+html\b/i.test(start) ||
+    /^<(html|head|title|meta|body)\b/.test(start)
+  );
+}
+
 export async function fetchUrlContent({ url, env }: { url: string; env: Env }) {
   try {
     // Use the robotsTxt checking function to respect robots.txt rules
@@ -748,13 +768,10 @@ export async function fetchUrlContent({ url, env }: { url: string; env: Env }) {
     let finalContent = result.content;
 
     // Convert HTML to markdown if content appears to be HTML
-    if (
-      finalContent.trim().startsWith("<!DOCTYPE") ||
-      finalContent.trim().startsWith("<html") ||
-      finalContent.includes("<body")
-    ) {
+    if (isHtmlDocument(finalContent)) {
       try {
-        finalContent = htmlToMd(finalContent);
+        // The converter returns nothing for uppercase tags
+        finalContent = htmlToMd(finalContent) || finalContent;
       } catch (error) {
         console.warn(`Error converting HTML to Markdown for ${url}: ${error}`);
         // Continue with the original content if conversion fails
