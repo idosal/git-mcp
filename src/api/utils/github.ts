@@ -87,6 +87,38 @@ export async function searchGitHubRepo(
   }
 }
 
+/**
+ * Fetch the README that GitHub shows on the page of a repository.
+ * Code search is not used here: it does not index every repository (archived
+ * ones and most forks, for example) and has a much lower rate limit.
+ * @param owner - Repository owner
+ * @param repo - Repository name
+ * @param branch - Branch name
+ * @param env - Environment for GitHub token
+ * @returns README path and content or null if not found
+ */
+export async function fetchReadme(
+  owner: string,
+  repo: string,
+  branch: string,
+  env: Env,
+): Promise<GitHubFile | null> {
+  const response = await githubApiRequest(
+    `https://api.github.com/repos/${owner}/${repo}/readme`,
+    {},
+    env,
+  );
+
+  if (!response || !response.ok) {
+    return null;
+  }
+
+  const { path } = (await response.json()) as { path: string };
+  const content = await fetchFileFromGitHub(owner, repo, branch, path, env);
+
+  return content ? { content, path } : null;
+}
+
 export function constructGithubUrl(
   owner: string,
   repo: string,
