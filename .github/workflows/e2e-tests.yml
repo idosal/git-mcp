@@ -12,7 +12,7 @@ on:
 
 jobs:
   e2e_test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15 # Adjust timeout as needed
     permissions:
       contents: read
@@ -50,7 +50,9 @@ jobs:
         run: npx playwright install chromium --with-deps
 
       - name: Create .dev.vars with test environment
-        run: echo "ENVIRONMENT=test" > .dev.vars
+        run: |
+          echo "ENVIRONMENT=test" > .dev.vars
+          echo "GITHUB_TOKEN=${{ github.token }}" >> .dev.vars
 
       - name: Run Playwright tests
         run: pnpm run test:e2e
